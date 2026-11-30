@@ -1,4 +1,4 @@
-import { Flag, Play, Users } from "lucide-react";
+import { Flag, Play, Shuffle, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PlayerAvatar } from "@/components/futraiz/player-bits";
@@ -20,6 +20,7 @@ import { db as supabase } from "@/lib/futraiz/db";
 import type { Derived } from "@/lib/futraiz/data";
 import { matchDayId } from "@/lib/futraiz/data";
 import { DAY_TONES, dayTone } from "@/lib/futraiz/day";
+import { drawTeamsByLevel } from "@/lib/futraiz/draw-teams";
 import { cn } from "@/lib/utils";
 import { useAdminRun } from "./common";
 
@@ -32,12 +33,20 @@ export function FormDay({ d }: { d: Derived }) {
   const counts = [1, 2, 3, 4].map((slot) => Object.values(assign).filter((value) => value === slot).length);
   const ready = counts.every((count) => count > 0);
 
-  function cycle(id: string) {
+  function sortear() {
+    if (players.length < 4) {
+      toast.error("Precisa de pelo menos quatro jogadores para sortear");
+      return;
+    }
+    setAssign(drawTeamsByLevel(players.map((player) => ({ id: player.id, levelRank: player.level_rank }))));
+    toast.success("Times sorteados. Troca quem você quiser antes de confirmar.");
+  }
+
+  function place(id: string, slot: number) {
     setAssign((current) => {
       const next = { ...current };
-      const slot = current[id] ?? 0;
-      if (slot >= 4) delete next[id];
-      else next[id] = slot + 1;
+      if (slot < 1) delete next[id];
+      else next[id] = slot;
       return next;
     });
   }
@@ -89,28 +98,68 @@ export function FormDay({ d }: { d: Derived }) {
           <h3 className="flex items-center gap-1.5 font-heading text-sm text-gold">
             <Users className="h-4 w-4" /> Escalação
           </h3>
+          <Button type="button" variant="outline" className="h-11 shrink-0" onClick={sortear}>
+            <Shuffle /> Sortear por nível
+          </Button>
         </div>
-        <p className="mb-3 text-xs text-muted-foreground">Toque no jogador para passar de time. O quinto toque tira ele.</p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <p className="mb-3 text-xs text-muted-foreground">Sorteou e não gostou? Toque na cor para mudar o jogador de time, ou em Fora para tirar.</p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {players.map((player) => {
             const slot = assign[player.id];
             const tone = slot ? dayTone(slot) : null;
+            const teamName = typeof slot === "number" ? (names[slot - 1] ?? tone?.name ?? "Time") : "Fora";
             return (
-              <button
+              <div
                 key={player.id}
-                type="button"
-                onClick={() => cycle(player.id)}
                 className={cn(
-                  "flex min-h-14 items-center gap-2 rounded-lg border-2 p-2 text-left",
+                  "rounded-lg border-2 p-2",
                   tone ? cn(tone.border, tone.wash) : "border-border bg-muted/40",
                 )}
               >
-                <PlayerAvatar player={player} size="sm" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{player.nickname}</span>
-                  <span className="block truncate text-[10px] text-muted-foreground">{typeof slot === "number" ? (names[slot - 1] ?? tone?.name ?? "Time") : "Fora"}</span>
-                </span>
-              </button>
+                <div className="flex items-center gap-2">
+                  <PlayerAvatar player={player} size="sm" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">{player.nickname}</span>
+                    <span className="block truncate text-[10px] text-muted-foreground">
+                      {d.levelByRank.get(player.level_rank)?.name ?? "Nível"} · {teamName}
+                    </span>
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-5 gap-1">
+                  {DAY_TONES.map((option, index) => {
+                    const label = names[index]?.trim() || option.name;
+                    const selected = slot === option.slot;
+                    return (
+                      <button
+                        key={option.slot}
+                        type="button"
+                        aria-label={`${player.nickname} no ${label}`}
+                        aria-pressed={selected}
+                        onClick={() => place(player.id, option.slot)}
+                        className={cn(
+                          "h-8 truncate rounded px-1 font-heading text-[10px] text-primary-foreground",
+                          option.bar,
+                          selected && "ring-2 ring-gold ring-offset-1 ring-offset-background",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    aria-label={`${player.nickname} fora`}
+                    aria-pressed={typeof slot !== "number"}
+                    onClick={() => place(player.id, 0)}
+                    className={cn(
+                      "h-8 rounded bg-muted font-heading text-[10px] text-muted-foreground",
+                      typeof slot !== "number" && "ring-2 ring-gold ring-offset-1 ring-offset-background",
+                    )}
+                  >
+                    Fora
+                  </button>
+                </div>
+              </div>
             );
           })}
         </div>
