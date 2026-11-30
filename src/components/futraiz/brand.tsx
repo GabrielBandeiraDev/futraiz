@@ -1,9 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import crest from "@/assets/futraiz_crest.png.asset.json";
 import { cn } from "@/lib/utils";
 
 export function Crest({ className }: { className?: string }) {
-  return <img src={crest.url} alt="Escudo FUTRAIZ" className={cn("object-contain", className)} />;
+  return <img src="/favicon.png" alt="Escudo FUTRAIZ" className={cn("object-contain", className)} />;
 }
 
 export function Wordmark({ className }: { className?: string }) {
