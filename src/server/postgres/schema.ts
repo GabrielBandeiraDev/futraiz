@@ -135,4 +135,12 @@ CREATE TABLE IF NOT EXISTS change_log (
   row_json text NOT NULL
 );
 CREATE INDEX IF NOT EXISTS change_log_revision_idx ON change_log (revision);
+CREATE TABLE IF NOT EXISTS login_logs (
+  id uuid PRIMARY KEY,
+  username text NOT NULL,
+  logged_at timestamptz NOT NULL,
+  ok boolean NOT NULL,
+  ip text
+);
+CREATE INDEX IF NOT EXISTS login_logs_logged_at_idx ON login_logs (logged_at);
 `;

@@ -4,11 +4,13 @@ import { ROSTER } from "../../lib/futraiz/roster";
 import { TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from "../../lib/futraiz/test-login";
 import { handleLocalRequest } from "./local-db.server";
 
-async function query(table: string, order?: { column: string; ascending: boolean }) {
+async function query(table: string, order?: { column: string; ascending: boolean }, token?: string) {
+  const headers = new Headers({ "content-type": "application/json" });
+  if (token) headers.set("authorization", `Bearer ${token}`);
   const response = await handleLocalRequest(
     new Request("http://local/api/local", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: JSON.stringify({ op: "query", table, action: "select", order: order ?? null }),
     }),
   );
@@ -25,6 +27,22 @@ describe("banco local", () => {
     expect(players.data?.[1]).toMatchObject({ nickname: "Daniel", base_goals: 10, base_assists: 6 });
     expect(players.data?.[32]).toMatchObject({ nickname: "Thadeu", base_goals: 0, base_assists: 0 });
     expect(matches.data).toEqual([]);
+  });
+
+  it("anota horário e login de quem entra e de quem erra a senha", async () => {
+    const hidden = await query("login_logs");
+    expect(hidden.error?.message).toBe("Sem permissão de admin");
+    const wrong = await post({ op: "login", username: "admin", password: "senha-errada" });
+    expect(wrong.error).not.toBeNull();
+    const login = await post({ op: "login", username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD });
+    const token = login.token ?? "";
+    const logs = await query("login_logs", { column: "logged_at", ascending: false }, token);
+    expect(logs.error).toBeNull();
+    const newest = logs.data?.[0];
+    expect(newest).toMatchObject({ username: "admin", ok: true });
+    expect(typeof newest?.["logged_at"]).toBe("string");
+    expect(logs.data?.some((row) => row["username"] === "admin" && row["ok"] === false)).toBe(true);
+    expect(JSON.stringify(logs.data)).not.toContain(TEST_ADMIN_PASSWORD);
   });
 
   it("mantém os quatro times no dia e encerra junto com o jogo", async () => {

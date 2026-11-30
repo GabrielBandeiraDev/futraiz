@@ -60,6 +60,10 @@ const TABLES: Record<string, { columns: readonly string[]; bools: readonly strin
     columns: ["day_id", "team_id", "player_id"],
     bools: [],
   },
+  login_logs: {
+    columns: ["id", "username", "logged_at", "ok", "ip"],
+    bools: ["ok"],
+  },
 };
 
 const SCHEMA = `
@@ -191,6 +195,14 @@ CREATE TABLE IF NOT EXISTS change_log (
   event TEXT NOT NULL,
   row_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS login_logs (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  logged_at TEXT NOT NULL,
+  ok INTEGER NOT NULL,
+  ip TEXT
+);
+CREATE INDEX IF NOT EXISTS login_logs_logged_at_idx ON login_logs (logged_at);
 `;
 
 type Row = Record<string, string | number | boolean | null>;
@@ -599,9 +611,31 @@ async function requireAdmin(request: Request) {
   if (!(await currentUser(request))) throw new Error("Sem permissão de admin");
 }
 
+function clientIp(request: Request) {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const real = request.headers.get("x-real-ip")?.trim();
+  const ip = forwarded || real || "";
+  return ip.length > 0 ? ip.slice(0, 80) : null;
+}
+
+async function recordLogin(request: Request, username: string, okFlag: boolean) {
+  const db = await getDb();
+  await db.prepare("INSERT INTO login_logs (id, username, logged_at, ok, ip) VALUES (?, ?, ?, ?, ?)").run(
+    crypto.randomUUID(),
+    username.slice(0, 80),
+    new Date().toISOString(),
+    sqlValue("login_logs", "ok", okFlag),
+    clientIp(request),
+  );
+}
+
 async function runQuery(body: QueryBody, request: Request): Promise<LocalResult> {
   const table = body.table;
   tableOf(table);
+  if (table === "login_logs") {
+    await requireAdmin(request);
+    if (body.action !== "select") return fail("O histórico de acesso não muda por aqui");
+  }
   const writing = body.action !== "select";
   if (writing) await requireAdmin(request);
 
@@ -908,16 +942,20 @@ async function runRpc(fn: string, args: Draft, request: Request): Promise<LocalR
 export async function executeLocal(body: Body, request: Request): Promise<LocalResult> {
   await getDb();
   if (body.op === "login") {
-    const username = body.username.trim().toLowerCase();
+    const username = body.username.trim().toLowerCase().slice(0, 80);
     const db = await getDb();
     const row = await db.prepare("SELECT id, username, password_hash FROM admins WHERE lower(username) = ?").get(username);
-    if (!row || typeof row.password_hash !== "string" || typeof row.id !== "string" || typeof row.username !== "string") {
+    const passwordHash = typeof row?.password_hash === "string" ? row.password_hash : null;
+    const adminId = typeof row?.id === "string" ? row.id : null;
+    const storedName = typeof row?.username === "string" ? row.username : null;
+    if (!passwordHash || !adminId || !storedName || !verifyPassword(body.password, passwordHash)) {
+      await recordLogin(request, username, false);
       return fail("Invalid login credentials", 401);
     }
-    if (!verifyPassword(body.password, row.password_hash)) return fail("Invalid login credentials", 401);
     const token = randomBytes(32).toString("hex");
-    await db.prepare("INSERT INTO sessions (token, admin_id, created_at) VALUES (?, ?, ?)").run(token, row.id, new Date().toISOString());
-    return ok(null, { user: { id: row.id, email: row.username }, token }, cookie(token));
+    await db.prepare("INSERT INTO sessions (token, admin_id, created_at) VALUES (?, ?, ?)").run(token, adminId, new Date().toISOString());
+    await recordLogin(request, storedName, true);
+    return ok(null, { user: { id: adminId, email: storedName }, token }, cookie(token));
   }
 
   if (body.op === "logout") {

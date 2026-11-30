@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ExternalLink, LogOut, Share2 } from "lucide-react";
 import { toast } from "sonner";
+import { AdminAccess } from "@/components/futraiz/admin/admin-access";
 import { AdminLevels } from "@/components/futraiz/admin/admin-levels";
 import { AdminLive } from "@/components/futraiz/admin/admin-live";
 import { AdminPlayers } from "@/components/futraiz/admin/admin-players";
@@ -110,12 +111,13 @@ function AdminPage() {
       {header}
       <main className="mx-auto max-w-3xl px-3 pt-4">
         <Tabs defaultValue="jogo">
-          <TabsList className="grid h-auto w-full grid-cols-3 gap-1 bg-muted p-1 sm:grid-cols-5">
+          <TabsList className="grid h-auto w-full grid-cols-3 gap-1 bg-muted p-1 sm:grid-cols-6">
             <TabsTrigger value="jogo" className={tabClass}>Jogo</TabsTrigger>
             <TabsTrigger value="partidas" className={tabClass}>Partidas</TabsTrigger>
             <TabsTrigger value="jogadores" className={tabClass}>Jogadores</TabsTrigger>
             <TabsTrigger value="niveis" className={tabClass}>Níveis</TabsTrigger>
             <TabsTrigger value="temporada" className={tabClass}>Temporada</TabsTrigger>
+            <TabsTrigger value="acessos" className={tabClass}>Acessos</TabsTrigger>
           </TabsList>
           <TabsContent value="jogo" className="mt-4"><AdminLive d={d} /></TabsContent>
           <TabsContent value="partidas" className="mt-4">
@@ -125,6 +127,7 @@ function AdminPage() {
           <TabsContent value="jogadores" className="mt-4"><AdminPlayers d={d} /></TabsContent>
           <TabsContent value="niveis" className="mt-4"><AdminLevels d={d} /></TabsContent>
           <TabsContent value="temporada" className="mt-4"><AdminSeason d={d} /></TabsContent>
+          <TabsContent value="acessos" className="mt-4"><AdminAccess /></TabsContent>
         </Tabs>
       </main>
     </div>
