@@ -1,6 +1,7 @@
-import { Pause, Play, Undo2, Flag, Users } from "lucide-react";
+import { Pause, Play, Undo2, Flag } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { CloseDayButton, DayBoard, FormDay } from "@/components/futraiz/admin/admin-day";
 import { describeEvent, EventFeed, Scoreboard } from "@/components/futraiz/live";
 import { PlayerAvatar } from "@/components/futraiz/player-bits";
 import {
@@ -16,13 +17,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { db as supabase } from "@/lib/futraiz/db";
 import type { Derived } from "@/lib/futraiz/data";
 import { clockSeconds, matchScore } from "@/lib/futraiz/stats";
 import type { Match, MatchEvent, Player, Team } from "@/lib/futraiz/types";
-import { cn } from "@/lib/utils";
 import { useAdminRun } from "./common";
 
 type Flow =
@@ -33,102 +31,9 @@ type Flow =
   | { kind: "red" };
 
 export function AdminLive({ d }: { d: Derived }) {
-  return d.liveMatch ? <LiveControl d={d} match={d.liveMatch} /> : <NewMatch d={d} />;
-}
-
-function NewMatch({ d }: { d: Derived }) {
-  const run = useAdminRun();
-  const [teamA, setTeamA] = useState("Amarelo");
-  const [teamB, setTeamB] = useState("Verde");
-  const [lineup, setLineup] = useState<Record<string, Team>>({});
-  const [busy, setBusy] = useState(false);
-  const players = d.players.filter((p) => p.active);
-
-  function cycle(id: string) {
-    setLineup((l) => {
-      const next = { ...l };
-      if (!l[id]) next[id] = "A";
-      else if (l[id] === "A") next[id] = "B";
-      else delete next[id];
-      return next;
-    });
-  }
-
-  async function start() {
-    if (!d.currentSeason) { toast.error("Nenhuma temporada ativa"); return; }
-    setBusy(true);
-    const { data: match, error } = await supabase
-      .from("matches")
-      .insert({
-        season_id: d.currentSeason.id,
-        team_a_name: teamA || "Time A",
-        team_b_name: teamB || "Time B",
-        status: "live",
-        clock_started_at: new Date().toISOString(),
-      })
-      .select()
-      .single();
-    if (error || !match) {
-      setBusy(false);
-      { toast.error(error?.message ?? "Erro ao criar jogo"); return; }
-    }
-    const rows = Object.entries(lineup).map(([player_id, team]) => ({ match_id: match.id, player_id, team }));
-    await run(() => (rows.length ? supabase.from("match_players").insert(rows) : Promise.resolve({ error: null })), "Bola rolando! ⚽");
-    setBusy(false);
-  }
-
-  const count = (t: Team) => Object.values(lineup).filter((v) => v === t).length;
-
-  return (
-    <div className="space-y-4">
-      <div className="panel-crest rounded-2xl p-4">
-        <h2 className="mb-3 font-display text-2xl text-gold">Novo racha</h2>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <Label className="flex items-center gap-1.5"><span className="h-2 w-5 rounded bg-card-yellow" /> Time 1</Label>
-            <Input value={teamA} onChange={(e) => setTeamA(e.target.value)} />
-          </div>
-          <div className="space-y-1">
-            <Label className="flex items-center gap-1.5"><span className="h-2 w-5 rounded bg-grass" /> Time 2</Label>
-            <Input value={teamB} onChange={(e) => setTeamB(e.target.value)} />
-          </div>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-border bg-card p-3">
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="flex items-center gap-1.5 font-heading text-sm text-gold"><Users className="h-4 w-4" /> Escalação</h3>
-          <span className="text-xs text-muted-foreground">{teamA}: {count("A")} · {teamB}: {count("B")}</span>
-        </div>
-        <p className="mb-3 text-xs text-muted-foreground">Toque no jogador: 1x = {teamA}, 2x = {teamB}, 3x = fora.</p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {players.map((p) => {
-            const t = lineup[p.id];
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => cycle(p.id)}
-                className={cn(
-                  "flex min-h-14 items-center gap-2 rounded-lg border-2 p-2 text-left transition-colors",
-                  t === "A" && "border-card-yellow bg-card-yellow/10",
-                  t === "B" && "border-grass bg-grass/10",
-                  !t && "border-border bg-muted/40",
-                )}
-              >
-                <PlayerAvatar player={p} size="sm" />
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.nickname}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <Button variant="gold" size="huge" className="w-full" onClick={start} disabled={busy}>
-        <Play /> Começar jogo
-      </Button>
-    </div>
-  );
+  if (d.liveMatch) return <LiveControl d={d} match={d.liveMatch} />;
+  if (d.openDay) return <DayBoard d={d} />;
+  return <FormDay d={d} />;
 }
 
 function LiveControl({ d, match }: { d: Derived; match: Match }) {
@@ -293,6 +198,8 @@ function LiveControl({ d, match }: { d: Derived; match: Match }) {
           </AlertDialogContent>
         </AlertDialog>
       </div>
+
+      {d.openDay && <CloseDayButton live />}
 
       <div className="rounded-xl border border-border bg-card p-3">
         <h3 className="mb-2 font-heading text-sm text-gold">Lances</h3>

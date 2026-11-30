@@ -98,6 +98,31 @@ CREATE TABLE IF NOT EXISTS level_changes (
   created_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS level_changes_player_idx ON level_changes (player_id);
+CREATE TABLE IF NOT EXISTS match_days (
+  id uuid PRIMARY KEY,
+  season_id uuid NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
+  played_on date NOT NULL,
+  status text NOT NULL CHECK (status IN ('open','closed')),
+  created_at timestamptz NOT NULL,
+  closed_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS match_days_season_idx ON match_days (season_id);
+CREATE UNIQUE INDEX IF NOT EXISTS match_days_one_open ON match_days (status) WHERE status = 'open';
+CREATE TABLE IF NOT EXISTS day_teams (
+  id uuid PRIMARY KEY,
+  day_id uuid NOT NULL REFERENCES match_days(id) ON DELETE CASCADE,
+  slot integer NOT NULL CHECK (slot BETWEEN 1 AND 4),
+  name text NOT NULL,
+  UNIQUE (day_id, slot)
+);
+CREATE TABLE IF NOT EXISTS day_players (
+  day_id uuid NOT NULL REFERENCES match_days(id) ON DELETE CASCADE,
+  team_id uuid NOT NULL REFERENCES day_teams(id) ON DELETE CASCADE,
+  player_id uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  PRIMARY KEY (day_id, player_id)
+);
+CREATE INDEX IF NOT EXISTS day_players_team_idx ON day_players (team_id);
+CREATE INDEX IF NOT EXISTS day_players_player_idx ON day_players (player_id);
 CREATE TABLE IF NOT EXISTS app_meta (
   key text PRIMARY KEY,
   value text NOT NULL

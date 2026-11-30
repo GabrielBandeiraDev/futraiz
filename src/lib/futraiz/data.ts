@@ -1,8 +1,9 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { db as supabase } from "@/lib/futraiz/db";
+import { localClient } from "./local-client";
 import { computeStats, matchScore, type PlayerStats } from "./stats";
-import type { FutraizData, LevelChange, MatchEvent } from "./types";
+import type { DayPlayer, DayTeam, FutraizData, LevelChange, Match, MatchDay, MatchEvent } from "./types";
 
 async function must<T>(p: PromiseLike<{ data: T | null; error: { message: string } | null }>): Promise<T> {
   const { data, error } = await p;
@@ -10,10 +11,16 @@ async function must<T>(p: PromiseLike<{ data: T | null; error: { message: string
   return data as T;
 }
 
+async function listed<T>(table: string): Promise<T[]> {
+  const { data, error } = await localClient.from(table).select();
+  if (error) throw new Error(error.message);
+  return Array.isArray(data) ? (data as T[]) : [];
+}
+
 export const futraizQuery = queryOptions({
   queryKey: ["futraiz"],
   queryFn: async (): Promise<FutraizData> => {
-    const [players, levels, settings, seasons, matches, matchPlayers, events, levelChanges] = await Promise.all([
+    const [players, levels, settings, seasons, matches, matchPlayers, events, levelChanges, matchDays, dayTeams, dayPlayers] = await Promise.all([
       must(supabase.from("players").select("*").order("nickname")),
       must(supabase.from("levels").select("*").order("rank")),
       must(supabase.from("settings").select("*").eq("id", 1).maybeSingle()),
@@ -22,6 +29,9 @@ export const futraizQuery = queryOptions({
       must(supabase.from("match_players").select("*")),
       must(supabase.from("match_events").select("*").order("created_at", { ascending: true })),
       must(supabase.from("level_changes").select("*").order("created_at", { ascending: false })),
+      listed<MatchDay>("match_days"),
+      listed<DayTeam>("day_teams"),
+      listed<DayPlayer>("day_players"),
     ]);
     return {
       players,
@@ -32,6 +42,9 @@ export const futraizQuery = queryOptions({
       matchPlayers,
       events,
       levelChanges,
+      matchDays,
+      dayTeams,
+      dayPlayers,
     };
   },
   staleTime: 10_000,
@@ -48,6 +61,9 @@ export function derive(d: FutraizData) {
   const activePlayers = d.players.filter((p) => p.active);
   const seasonStats = computeStats(activePlayers, seasonMatches, seasonMatchPlayers, seasonEvents, d.settings);
   const careerStats = computeStats(d.players, d.matches, d.matchPlayers, d.events, d.settings);
+  const openDay = d.matchDays.find((day) => day.status === "open" && day.season_id === currentSeason?.id) ?? null;
+  const openTeams = openDay ? d.dayTeams.filter((team) => team.day_id === openDay.id).sort((a, b) => a.slot - b.slot) : [];
+  const openMembers = openDay ? d.dayPlayers.filter((member) => member.day_id === openDay.id) : [];
   const liveMatch = seasonMatches.find((m) => m.status === "live") ?? null;
   const liveEvents = liveMatch ? seasonEvents.filter((e) => e.match_id === liveMatch.id) : [];
   const playerById = new Map(d.players.map((p) => [p.id, p]));
@@ -61,6 +77,9 @@ export function derive(d: FutraizData) {
     seasonStats,
     careerStats,
     careerById,
+    openDay,
+    openTeams,
+    openMembers,
     liveMatch,
     liveEvents,
     liveScore: matchScore(liveEvents),
@@ -80,7 +99,12 @@ type LiveHandlers = {
   onLevelUp?: (c: LevelChange) => void;
 };
 
-const TABLES = ["players", "levels", "settings", "seasons", "matches", "match_players", "match_events", "level_changes"] as const;
+const TABLES = ["players", "levels", "settings", "seasons", "matches", "match_players", "match_events", "level_changes", "match_days", "day_teams", "day_players"] as const;
+
+export function matchDayId(match: Match): string | null {
+  const value = (match as Match & { day_id?: unknown }).day_id;
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
 
 /** Subscribes to every FUTRAIZ table and refreshes the shared data on any change. */
 export function useLiveSync(handlers: LiveHandlers = {}) {

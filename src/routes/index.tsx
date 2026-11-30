@@ -3,6 +3,7 @@ import { Lock } from "lucide-react";
 import { useMemo } from "react";
 import { SiteHeader } from "@/components/futraiz/brand";
 import { CelebrationOverlay, useCelebrations } from "@/components/futraiz/celebrations";
+import { DaySquads } from "@/components/futraiz/day-squads";
 import { EventFeed, MatchHistory, Scoreboard } from "@/components/futraiz/live";
 import { LeaderList, RankingBoard } from "@/components/futraiz/ranking";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -61,6 +62,8 @@ function PublicPanel() {
                 </div>
               </section>
             )}
+
+            <DaySquads d={d} />
 
             <Tabs defaultValue="ranking">
               <TabsList className="grid h-auto w-full grid-cols-2 gap-1 bg-muted p-1 sm:grid-cols-4">

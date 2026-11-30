@@ -29,7 +29,7 @@ const TABLES: Record<string, { columns: readonly string[]; bools: readonly strin
     bools: ["is_current"],
   },
   matches: {
-    columns: ["id", "season_id", "played_at", "team_a_name", "team_b_name", "status", "clock_started_at", "clock_offset_seconds", "winner", "created_at", "finished_at"],
+    columns: ["id", "season_id", "played_at", "team_a_name", "team_b_name", "status", "clock_started_at", "clock_offset_seconds", "winner", "created_at", "finished_at", "day_id"],
     bools: [],
   },
   match_players: {
@@ -46,6 +46,18 @@ const TABLES: Record<string, { columns: readonly string[]; bools: readonly strin
   },
   user_roles: {
     columns: ["id", "user_id", "role"],
+    bools: [],
+  },
+  match_days: {
+    columns: ["id", "season_id", "played_on", "status", "created_at", "closed_at"],
+    bools: [],
+  },
+  day_teams: {
+    columns: ["id", "day_id", "slot", "name"],
+    bools: [],
+  },
+  day_players: {
+    columns: ["day_id", "team_id", "player_id"],
     bools: [],
   },
 };
@@ -143,6 +155,31 @@ CREATE TABLE IF NOT EXISTS level_changes (
   reason TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS match_days (
+  id TEXT PRIMARY KEY,
+  season_id TEXT NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
+  played_on TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open','closed')),
+  created_at TEXT NOT NULL,
+  closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS match_days_season_idx ON match_days (season_id);
+CREATE UNIQUE INDEX IF NOT EXISTS match_days_one_open ON match_days (status) WHERE status = 'open';
+CREATE TABLE IF NOT EXISTS day_teams (
+  id TEXT PRIMARY KEY,
+  day_id TEXT NOT NULL REFERENCES match_days(id) ON DELETE CASCADE,
+  slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 4),
+  name TEXT NOT NULL,
+  UNIQUE (day_id, slot)
+);
+CREATE TABLE IF NOT EXISTS day_players (
+  day_id TEXT NOT NULL REFERENCES match_days(id) ON DELETE CASCADE,
+  team_id TEXT NOT NULL REFERENCES day_teams(id) ON DELETE CASCADE,
+  player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  PRIMARY KEY (day_id, player_id)
+);
+CREATE INDEX IF NOT EXISTS day_players_team_idx ON day_players (team_id);
+CREATE INDEX IF NOT EXISTS day_players_player_idx ON day_players (player_id);
 CREATE TABLE IF NOT EXISTS app_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -250,6 +287,7 @@ async function openDb() {
     await opened.exec("PRAGMA journal_mode = WAL;");
     await opened.exec("PRAGMA busy_timeout = 5000;");
   }
+  await ensureMatchDayColumn(opened);
   try {
     await seed(opened);
     await ensureRoster(opened);
@@ -382,6 +420,17 @@ async function ensureAdmin(db: AppDb) {
   await db.prepare("INSERT INTO user_roles (id, user_id, role) VALUES (?, ?, 'admin')").run(crypto.randomUUID(), ADMIN_ID);
 }
 
+async function ensureMatchDayColumn(db: AppDb) {
+  if (db.kind === "sqlite") {
+    const rows = await db.prepare("PRAGMA table_info(matches)").all();
+    const names = new Set(rows.map((row) => String(row["name"] ?? "")));
+    if (!names.has("day_id")) await db.exec("ALTER TABLE matches ADD COLUMN day_id TEXT REFERENCES match_days(id) ON DELETE SET NULL");
+  } else {
+    await db.exec("ALTER TABLE matches ADD COLUMN IF NOT EXISTS day_id uuid REFERENCES match_days(id) ON DELETE SET NULL");
+  }
+  await db.exec("CREATE INDEX IF NOT EXISTS matches_day_idx ON matches (day_id)");
+}
+
 async function ensurePlayerColumns(db: AppDb) {
   if (db.kind !== "sqlite") return;
   const rows = await db.prepare("PRAGMA table_info(players)").all();
@@ -400,6 +449,9 @@ async function ensureRoster(db: AppDb) {
     await db.prepare("DELETE FROM match_events").run();
     await db.prepare("DELETE FROM match_players").run();
     await db.prepare("DELETE FROM matches").run();
+    await db.prepare("DELETE FROM day_players").run();
+    await db.prepare("DELETE FROM day_teams").run();
+    await db.prepare("DELETE FROM match_days").run();
     await db.prepare("DELETE FROM level_changes").run();
     await db.prepare("DELETE FROM players").run();
     const insert = db.prepare(
@@ -639,6 +691,55 @@ async function runQuery(body: QueryBody, request: Request): Promise<LocalResult>
   return ok(null);
 }
 
+async function closeOpenDays(db: AppDb, now: string) {
+  const open = await db.prepare("SELECT * FROM match_days WHERE status = 'open'").all();
+  if (open.length === 0) return;
+  await db.prepare("UPDATE match_days SET status = 'closed', closed_at = ? WHERE status = 'open'").run(now);
+  for (const day of open) {
+    const updated = await db.prepare("SELECT * FROM match_days WHERE id = ?").get(String(day.id));
+    if (updated) await bump("match_days", "UPDATE", rowOut("match_days", updated));
+  }
+}
+
+async function finishLiveMatches(db: AppDb, now: string) {
+  const live = await db.prepare("SELECT * FROM matches WHERE status = 'live'").all();
+  for (const match of live) {
+    if (typeof match.id !== "string") continue;
+    const events = await db.prepare("SELECT type, team FROM match_events WHERE match_id = ?").all(match.id);
+    const score = { A: 0, B: 0 };
+    for (const row of events) {
+      const type = row["type"];
+      const team = row["team"];
+      if ((type === "goal" || type === "own_goal") && (team === "A" || team === "B")) score[team] += 1;
+    }
+    const winner = score.A > score.B ? "A" : score.B > score.A ? "B" : "draw";
+    await db.prepare("UPDATE matches SET status = 'finished', winner = COALESCE(winner, ?), finished_at = COALESCE(finished_at, ?), clock_started_at = NULL WHERE id = ?").run(winner, now, match.id);
+    const updated = await db.prepare("SELECT * FROM matches WHERE id = ?").get(match.id);
+    if (updated) await bump("matches", "UPDATE", rowOut("matches", updated));
+  }
+}
+
+function dayNames(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length !== 4) return null;
+  const names = value.map((item) => (typeof item === "string" ? item.trim() : ""));
+  if (names.some((name) => name.length === 0 || name.length > 24)) return null;
+  return names;
+}
+
+function dayAssignments(value: unknown): { playerId: string; slot: number }[] | null {
+  if (!Array.isArray(value)) return null;
+  const rows: { playerId: string; slot: number }[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") return null;
+    const record = item as Record<string, unknown>;
+    const playerId = record["player_id"];
+    const slot = Number(record["slot"]);
+    if (typeof playerId !== "string" || !Number.isInteger(slot) || slot < 1 || slot > 4) return null;
+    rows.push({ playerId, slot });
+  }
+  return rows;
+}
+
 async function runRpc(fn: string, args: Draft, request: Request): Promise<LocalResult> {
   await requireAdmin(request);
   if (fn === "set_player_level") {
@@ -673,6 +774,7 @@ async function runRpc(fn: string, args: Draft, request: Request): Promise<LocalR
       const current = await db.prepare("SELECT * FROM seasons WHERE is_current = TRUE").get();
       if (!current || typeof current.id !== "string") throw new Error("Nenhuma temporada ativa");
       const now = new Date().toISOString();
+      await closeOpenDays(db, now);
       if (reset) {
         const matches = await db.prepare("SELECT * FROM matches WHERE season_id = ?").all(current.id);
         await db.prepare("DELETE FROM matches WHERE season_id = ?").run(current.id);
@@ -697,6 +799,105 @@ async function runRpc(fn: string, args: Draft, request: Request): Promise<LocalR
       await db.prepare("INSERT INTO seasons (id, name, started_at, ended_at, is_current) VALUES (?, ?, ?, NULL, TRUE)").run(id, name || "Nova temporada", now);
       const created = await db.prepare("SELECT * FROM seasons WHERE id = ?").get(id);
       if (created) await bump("seasons", "INSERT", rowOut("seasons", created));
+    });
+    return ok(null);
+  }
+
+  if (fn === "open_day") {
+    const names = dayNames(args["p_names"]);
+    const assigned = dayAssignments(args["p_players"]);
+    if (!names || !assigned) return fail("Monta os quatro times antes de confirmar");
+    const seen = new Set<string>();
+    for (const row of assigned) {
+      if (seen.has(row.playerId)) return fail("Jogador repetido na escalação");
+      seen.add(row.playerId);
+    }
+    for (let slot = 1; slot <= 4; slot += 1) {
+      if (!assigned.some((row) => row.slot === slot)) return fail("Cada time precisa de pelo menos um jogador");
+    }
+    await withTx(async () => {
+      const db = await getDb();
+      const season = await db.prepare("SELECT id FROM seasons WHERE is_current = TRUE").get();
+      if (!season || typeof season.id !== "string") throw new Error("Nenhuma temporada ativa");
+      const already = await db.prepare("SELECT id FROM match_days WHERE status = 'open'").get();
+      if (already) throw new Error("Já existe um dia em andamento");
+      const now = new Date().toISOString();
+      const dayId = crypto.randomUUID();
+      await db.prepare("INSERT INTO match_days (id, season_id, played_on, status, created_at, closed_at) VALUES (?, ?, ?, 'open', ?, NULL)").run(dayId, season.id, now.slice(0, 10), now);
+      const day = await db.prepare("SELECT * FROM match_days WHERE id = ?").get(dayId);
+      if (day) await bump("match_days", "INSERT", rowOut("match_days", day));
+      const teamIds: Record<number, string> = {};
+      for (let slot = 1; slot <= 4; slot += 1) {
+        const teamId = crypto.randomUUID();
+        teamIds[slot] = teamId;
+        const name = names[slot - 1] ?? `Time ${slot}`;
+        await db.prepare("INSERT INTO day_teams (id, day_id, slot, name) VALUES (?, ?, ?, ?)").run(teamId, dayId, slot, name);
+        const team = await db.prepare("SELECT * FROM day_teams WHERE id = ?").get(teamId);
+        if (team) await bump("day_teams", "INSERT", rowOut("day_teams", team));
+      }
+      for (const row of assigned) {
+        const teamId = teamIds[row.slot];
+        if (!teamId) throw new Error("Time inválido");
+        await db.prepare("INSERT INTO day_players (day_id, team_id, player_id) VALUES (?, ?, ?)").run(dayId, teamId, row.playerId);
+        const saved = await db.prepare("SELECT * FROM day_players WHERE day_id = ? AND player_id = ?").get(dayId, row.playerId);
+        if (saved) await bump("day_players", "INSERT", rowOut("day_players", saved));
+      }
+    });
+    return ok(null);
+  }
+
+  if (fn === "start_game") {
+    const home = args["p_home"];
+    const away = args["p_away"];
+    if (typeof home !== "string" || typeof away !== "string" || home === away) return fail("Escolhe dois times diferentes");
+    await withTx(async () => {
+      const db = await getDb();
+      const live = await db.prepare("SELECT id FROM matches WHERE status = 'live'").get();
+      if (live) throw new Error("Já tem um jogo rolando");
+      const day = await db.prepare("SELECT * FROM match_days WHERE status = 'open'").get();
+      const playedOn = day?.["played_on"];
+      if (!day || typeof day.id !== "string" || typeof playedOn !== "string" || typeof day.season_id !== "string") throw new Error("Monta os times do dia antes do jogo");
+      const teamA = await db.prepare("SELECT * FROM day_teams WHERE id = ? AND day_id = ?").get(home, day.id);
+      const teamB = await db.prepare("SELECT * FROM day_teams WHERE id = ? AND day_id = ?").get(away, day.id);
+      if (!teamA || !teamB || typeof teamA.name !== "string" || typeof teamB.name !== "string" || typeof teamA.id !== "string" || typeof teamB.id !== "string") {
+        throw new Error("Time do dia não encontrado");
+      }
+      const sideA = await db.prepare("SELECT player_id FROM day_players WHERE team_id = ?").all(teamA.id);
+      const sideB = await db.prepare("SELECT player_id FROM day_players WHERE team_id = ?").all(teamB.id);
+      if (sideA.length === 0 || sideB.length === 0) throw new Error("Time sem jogador");
+      const now = new Date().toISOString();
+      const matchId = crypto.randomUUID();
+      await db
+        .prepare("INSERT INTO matches (id, season_id, played_at, team_a_name, team_b_name, status, clock_started_at, clock_offset_seconds, winner, created_at, finished_at, day_id) VALUES (?, ?, ?, ?, ?, 'live', ?, 0, NULL, ?, NULL, ?)")
+        .run(matchId, day.season_id, playedOn, teamA.name, teamB.name, now, now, day.id);
+      const match = await db.prepare("SELECT * FROM matches WHERE id = ?").get(matchId);
+      if (match) await bump("matches", "INSERT", rowOut("matches", match));
+      for (const row of sideA) {
+        const playerId = row["player_id"];
+        if (typeof playerId !== "string") continue;
+        await db.prepare("INSERT INTO match_players (match_id, player_id, team) VALUES (?, ?, 'A')").run(matchId, playerId);
+        const saved = await db.prepare("SELECT * FROM match_players WHERE match_id = ? AND player_id = ?").get(matchId, playerId);
+        if (saved) await bump("match_players", "INSERT", rowOut("match_players", saved));
+      }
+      for (const row of sideB) {
+        const playerId = row["player_id"];
+        if (typeof playerId !== "string") continue;
+        await db.prepare("INSERT INTO match_players (match_id, player_id, team) VALUES (?, ?, 'B')").run(matchId, playerId);
+        const saved = await db.prepare("SELECT * FROM match_players WHERE match_id = ? AND player_id = ?").get(matchId, playerId);
+        if (saved) await bump("match_players", "INSERT", rowOut("match_players", saved));
+      }
+    });
+    return ok(null);
+  }
+
+  if (fn === "close_day") {
+    await withTx(async () => {
+      const db = await getDb();
+      const day = await db.prepare("SELECT id FROM match_days WHERE status = 'open'").get();
+      if (!day) throw new Error("Nenhum dia aberto");
+      const now = new Date().toISOString();
+      await finishLiveMatches(db, now);
+      await closeOpenDays(db, now);
     });
     return ok(null);
   }

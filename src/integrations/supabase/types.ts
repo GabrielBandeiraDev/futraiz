@@ -343,6 +343,18 @@ export type Database = {
         Args: { p_player: string; p_rank: number; p_reason: string }
         Returns: undefined
       }
+      open_day: {
+        Args: { p_names: string[]; p_players: { player_id: string; slot: number }[] }
+        Returns: undefined
+      }
+      start_game: {
+        Args: { p_home: string; p_away: string }
+        Returns: undefined
+      }
+      close_day: {
+        Args: { p_note?: string }
+        Returns: undefined
+      }
     }
     Enums: {
       app_role: "admin"

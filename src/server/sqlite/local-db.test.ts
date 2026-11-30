@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { ROSTER } from "../../lib/futraiz/roster";
+import { TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from "../../lib/futraiz/test-login";
 import { handleLocalRequest } from "./local-db.server";
 
 async function query(table: string, order?: { column: string; ascending: boolean }) {
@@ -24,4 +26,60 @@ describe("banco local", () => {
     expect(players.data?.[32]).toMatchObject({ nickname: "Thadeu", base_goals: 0, base_assists: 0 });
     expect(matches.data).toEqual([]);
   });
+
+  it("mantém os quatro times no dia e encerra junto com o jogo", async () => {
+    const login = await post({ op: "login", username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD });
+    const token = login.token ?? "";
+    expect(token).not.toBe("");
+    const assigned = ROSTER.slice(0, 8).map((player, index) => ({ player_id: player.id, slot: (index % 4) + 1 }));
+    try {
+      const opened = await post(
+        { op: "rpc", fn: "open_day", args: { p_names: ["Amarelo", "Verde", "Branco", "Vermelho"], p_players: assigned } },
+        token,
+      );
+      expect(opened.error).toBeNull();
+      const days = await query("match_days");
+      const open = (days.data ?? []).find((day) => day["status"] === "open");
+      expect(open?.["status"]).toBe("open");
+      const teams = (await query("day_teams")).data ?? [];
+      const ofDay = teams.filter((team) => team["day_id"] === open?.["id"]);
+      expect(ofDay).toHaveLength(4);
+      const home = ofDay.find((team) => team["slot"] === 1);
+      const away = ofDay.find((team) => team["slot"] === 2);
+      const started = await post({ op: "rpc", fn: "start_game", args: { p_home: home?.["id"], p_away: away?.["id"] } }, token);
+      expect(started.error).toBeNull();
+      const live = await query("matches");
+      expect(live.data?.[0]).toMatchObject({ team_a_name: "Amarelo", team_b_name: "Verde", status: "live", day_id: open?.["id"] });
+      const squad = await query("match_players");
+      expect(squad.data?.filter((row) => row["match_id"] === live.data?.[0]?.["id"])).toHaveLength(4);
+      const closed = await post({ op: "rpc", fn: "close_day", args: {} }, token);
+      expect(closed.error).toBeNull();
+      const finished = await query("matches");
+      expect(finished.data?.[0]).toMatchObject({ status: "finished", winner: "draw" });
+      const after = await query("match_days");
+      expect(after.data?.find((day) => day["id"] === open?.["id"])?.["status"]).toBe("closed");
+    } finally {
+      const matches = await query("matches");
+      for (const match of matches.data ?? []) {
+        await post({ op: "query", table: "matches", action: "delete", filters: [{ column: "id", value: match["id"] }] }, token);
+      }
+      const days = await query("match_days");
+      for (const day of days.data ?? []) {
+        await post({ op: "query", table: "match_days", action: "delete", filters: [{ column: "id", value: day["id"] }] }, token);
+      }
+    }
+  });
 });
+
+async function post(body: unknown, token?: string) {
+  const headers = new Headers({ "content-type": "application/json" });
+  if (token) headers.set("authorization", `Bearer ${token}`);
+  const response = await handleLocalRequest(
+    new Request("http://local/api/local", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    }),
+  );
+  return response.json() as Promise<{ data: unknown; error: { message: string } | null; token?: string }>;
+}
