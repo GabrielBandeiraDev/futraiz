@@ -294,6 +294,13 @@ function toSql(value: unknown): SqlValue {
   throw new Error("Valor inválido");
 }
 
+function sqlValue(table: string, column: string, value: unknown): SqlValue {
+  if (value === undefined || value === null) return null;
+  if (!TABLES[table]?.bools.includes(column)) return toSql(value);
+  const on = value === true || value === 1 || value === "1" || value === "true";
+  return process.env["DATABASE_URL"] ? on : on ? 1 : 0;
+}
+
 function rowOut(table: string, row: SqlRow): Row {
   const bools = new Set(TABLES[table]?.bools ?? []);
   const out: Row = {};
@@ -396,7 +403,7 @@ async function ensureRoster(db: AppDb) {
     await db.prepare("DELETE FROM level_changes").run();
     await db.prepare("DELETE FROM players").run();
     const insert = db.prepare(
-      "INSERT INTO players (id, name, nickname, photo_url, position, shirt_number, level_rank, active, created_at, base_goals, base_assists, roster_order) VALUES (?, ?, ?, NULL, 'meia', NULL, ?, 1, ?, ?, ?, ?)",
+      "INSERT INTO players (id, name, nickname, photo_url, position, shirt_number, level_rank, active, created_at, base_goals, base_assists, roster_order) VALUES (?, ?, ?, NULL, 'meia', NULL, ?, TRUE, ?, ?, ?, ?)",
     );
     for (const player of ROSTER) {
       await insert.run(player.id, player.name, player.nickname, player.levelRank, now, player.goals, player.assists, player.order);
@@ -439,16 +446,16 @@ function fail(message: string, status = 400): LocalResult {
   return { status, body: { data: null, error: { message } } };
 }
 
-function whereOf(filters: { column: string; value: unknown }[] | undefined) {
+function whereOf(table: string, filters: { column: string; value: unknown }[] | undefined) {
   const list = filters ?? [];
   if (list.length === 0) return { sql: "", params: [] as SqlValue[] };
   const parts = list.map((filter) => `${quote(filter.column)} = ?`);
-  return { sql: ` WHERE ${parts.join(" AND ")}`, params: list.map((filter) => toSql(filter.value)) };
+  return { sql: ` WHERE ${parts.join(" AND ")}`, params: list.map((filter) => sqlValue(table, filter.column, filter.value)) };
 }
 
 async function selectRows(table: string, filters: QueryBody["filters"], order: QueryBody["order"]) {
   tableOf(table);
-  const where = whereOf(filters);
+  const where = whereOf(table, filters);
   let sql = `SELECT * FROM ${quote(table)}${where.sql}`;
   if (order) sql += ` ORDER BY ${quote(order.column)} ${order.ascending ? "ASC" : "DESC"}`;
   const db = await getDb();
@@ -510,7 +517,7 @@ async function prepareInsert(table: string, raw: Draft) {
   }
   const allowed = new Set(spec.columns);
   const columns = Object.keys(row).filter((column) => allowed.has(column) && row[column] !== undefined);
-  return { columns, values: columns.map((column) => toSql(row[column])) };
+  return { columns, values: columns.map((column) => sqlValue(table, column, row[column])) };
 }
 
 async function insertOne(table: string, raw: Draft) {
@@ -586,12 +593,12 @@ async function runQuery(body: QueryBody, request: Request): Promise<LocalResult>
     const allowed = new Set(spec.columns);
     const entries = Object.entries(raw).filter(([column, value]) => allowed.has(column) && value !== undefined);
     if (entries.length === 0) return fail("Nada para atualizar");
-    const where = whereOf(filters);
+    const where = whereOf(table, filters);
     await withTx(async () => {
       const db = await getDb();
       await db
         .prepare(`UPDATE ${quote(table)} SET ${entries.map(([column]) => `${quote(column)} = ?`).join(", ")}${where.sql}`)
-        .run(...entries.map(([, value]) => toSql(value)), ...where.params);
+        .run(...entries.map(([column, value]) => sqlValue(table, column, value)), ...where.params);
       for (const row of await selectRows(table, filters, null)) await bump(table, "UPDATE", row);
     });
     return ok(null);
@@ -600,7 +607,7 @@ async function runQuery(body: QueryBody, request: Request): Promise<LocalResult>
   if (body.action === "delete") {
     const filters = body.filters ?? [];
     if (filters.length === 0) return fail("Delete sem filtro");
-    const where = whereOf(filters);
+    const where = whereOf(table, filters);
     await withTx(async () => {
       const rows = await selectRows(table, filters, null);
       const db = await getDb();
