@@ -27,19 +27,42 @@ import { useAdminRun } from "./common";
 export function FormDay({ d }: { d: Derived }) {
   const run = useAdminRun();
   const [names, setNames] = useState<string[]>(DAY_TONES.map((tone) => tone.name));
+  const [present, setPresent] = useState<Record<string, true>>({});
   const [assign, setAssign] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
-  const players = d.players.filter((player) => player.active);
+  const roster = d.players
+    .filter((player) => player.active)
+    .slice()
+    .sort((left, right) => left.nickname.localeCompare(right.nickname, "pt-BR"));
+  const here = roster.filter((player) => present[player.id]);
   const counts = [1, 2, 3, 4].map((slot) => Object.values(assign).filter((value) => value === slot).length);
   const ready = counts.every((count) => count > 0);
 
+  function togglePresent(id: string) {
+    const leaving = Boolean(present[id]);
+    setPresent((current) => {
+      const next = { ...current };
+      if (current[id]) delete next[id];
+      else next[id] = true;
+      return next;
+    });
+    if (leaving) {
+      setAssign((current) => {
+        if (current[id] == null) return current;
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
+    }
+  }
+
   function sortear() {
-    if (players.length < 4) {
-      toast.error("Precisa de pelo menos quatro jogadores para sortear");
+    if (here.length < 4) {
+      toast.error("Marca pelo menos quatro jogadores que vieram");
       return;
     }
-    setAssign(drawTeamsByLevel(players.map((player) => ({ id: player.id, levelRank: player.level_rank }))));
-    toast.success("Times sorteados. Troca quem você quiser antes de confirmar.");
+    setAssign(drawTeamsByLevel(here.map((player) => ({ id: player.id, levelRank: player.level_rank }))));
+    toast.success("Times sorteados com quem está na lista. Troca quem você quiser antes de confirmar.");
   }
 
   function place(id: string, slot: number) {
@@ -96,15 +119,50 @@ export function FormDay({ d }: { d: Derived }) {
       <div className="rounded-xl border border-border bg-card p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 font-heading text-sm text-gold">
-            <Users className="h-4 w-4" /> Escalação
+            <Users className="h-4 w-4" /> Quem veio
           </h3>
+          <span className="font-heading text-xs text-muted-foreground">{here.length === 1 ? "1 na pelada" : `${here.length} na pelada`}</span>
+        </div>
+        <p className="mb-3 text-xs text-muted-foreground">Toque em quem está na pelada. O sorteio usa só essa lista.</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {roster.map((player) => {
+            const on = Boolean(present[player.id]);
+            return (
+              <button
+                key={player.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => togglePresent(player.id)}
+                className={cn(
+                  "flex min-h-14 items-center gap-2 rounded-lg border-2 p-2 text-left",
+                  on ? "border-gold bg-gold/15" : "border-border bg-muted/40 text-muted-foreground",
+                )}
+              >
+                <PlayerAvatar player={player} size="sm" />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold">{player.nickname}</span>
+                  <span className="block truncate text-[10px]">{d.levelByRank.get(player.level_rank)?.name ?? "Nível"}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-border bg-card p-3">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="font-heading text-sm text-gold">Escalação</h3>
           <Button type="button" variant="outline" className="h-11 shrink-0" onClick={sortear}>
             <Shuffle /> Sortear por nível
           </Button>
         </div>
-        <p className="mb-3 text-xs text-muted-foreground">Sorteou e não gostou? Toque na cor para mudar o jogador de time, ou em Fora para tirar.</p>
+        <p className="mb-3 text-xs text-muted-foreground">
+          {here.length === 0
+            ? "A lista ainda está vazia."
+            : "Sorteou e não gostou? Toque na cor para mudar o jogador de time, ou em Fora para tirar."}
+        </p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {players.map((player) => {
+          {here.map((player) => {
             const slot = assign[player.id];
             const tone = slot ? dayTone(slot) : null;
             const teamName = typeof slot === "number" ? (names[slot - 1] ?? tone?.name ?? "Time") : "Fora";
