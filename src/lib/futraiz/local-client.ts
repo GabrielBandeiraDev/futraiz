@@ -17,6 +17,14 @@ type QueryResult = { data: unknown; error: Error | null };
 
 type Filter = { column: string; value: unknown };
 
+function apiUrl(): string {
+  const configured = import.meta.env["VITE_API_URL"];
+  if (typeof configured === "string" && configured.trim().length > 0) {
+    return `${configured.trim().replace(/\/$/, "")}/api/local`;
+  }
+  return "/api/local";
+}
+
 async function call(body: Record<string, unknown>): Promise<LocalResponse> {
   if (typeof window === "undefined") {
     return { data: null, error: { message: "SQLite local só responde no navegador" } };
@@ -24,10 +32,11 @@ async function call(body: Record<string, unknown>): Promise<LocalResponse> {
   const token = window.localStorage.getItem(TOKEN_KEY);
   const headers = new Headers({ "content-type": "application/json" });
   if (token) headers.set("authorization", `Bearer ${token}`);
-  const res = await fetch("/api/local", {
+  const endpoint = apiUrl();
+  const res = await fetch(endpoint, {
     method: "POST",
     headers,
-    credentials: "same-origin",
+    credentials: endpoint.startsWith("/") ? "same-origin" : "omit",
     body: JSON.stringify(body),
   });
   const json = (await res.json()) as LocalResponse;

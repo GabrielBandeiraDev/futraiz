@@ -9,8 +9,16 @@
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
+const onVercel = process.env["VERCEL"] === "1";
+const renderApi = "https://futraiz.onrender.com";
+
 export default defineConfig({
-  nitro: { preset: "render-com" },
+  nitro: {
+    preset: onVercel ? "vercel" : "render-com",
+    ...(onVercel
+      ? { routeRules: { "/api/local": { proxy: `${renderApi}/api/local` } } }
+      : {}),
+  } as { preset: string },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this
