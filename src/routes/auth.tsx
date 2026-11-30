@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { db as supabase, isLocalDb } from "@/lib/futraiz/db";
-import { TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from "@/lib/futraiz/test-login";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -102,26 +101,8 @@ function AuthPage() {
           </p>
         ) : (
           <form onSubmit={submit} className="space-y-4">
-            {isLocalDb && (
-              <div className="rounded-xl bg-muted p-3 text-center text-sm">
-                <p className="text-muted-foreground">Acesso de teste no celular</p>
-                <p className="mt-1 font-heading text-base text-gold">{TEST_ADMIN_USERNAME}</p>
-                <p className="font-heading text-base tracking-wide">{TEST_ADMIN_PASSWORD}</p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="mt-3 h-11 w-full"
-                  onClick={() => {
-                    setEmail(TEST_ADMIN_USERNAME);
-                    setPassword(TEST_ADMIN_PASSWORD);
-                  }}
-                >
-                  Preencher login
-                </Button>
-              </div>
-            )}
             <div className="space-y-1.5">
-              <Label htmlFor="email">{isLocalDb ? "Usuário" : "E-mail"}</Label>
+              <Label htmlFor="email">{isLocalDb ? "Login" : "E-mail"}</Label>
               <Input
                 id="email"
                 type={isLocalDb ? "text" : "email"}
