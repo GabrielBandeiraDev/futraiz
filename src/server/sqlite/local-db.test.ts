@@ -87,6 +87,35 @@ describe("banco local", () => {
       }
     }
   });
+
+  it("zera gols, assistências e deixa todo mundo pereba", async () => {
+    const login = await post({ op: "login", username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD });
+    const token = login.token ?? "";
+    const before = await query("players");
+    const saved = (before.data ?? []).map((row) => ({
+      id: row["id"],
+      base_goals: row["base_goals"],
+      base_assists: row["base_assists"],
+      level_rank: row["level_rank"],
+    }));
+    try {
+      const reset = await post({ op: "rpc", fn: "close_season", args: { p_new_name: "", p_reset: true } }, token);
+      expect(reset.error).toBeNull();
+      const after = await query("players");
+      expect(after.data?.length).toBe(saved.length);
+      expect(after.data?.every((row) => row["base_goals"] === 0 && row["base_assists"] === 0 && row["level_rank"] === 1)).toBe(true);
+    } finally {
+      for (const row of saved) {
+        await post({
+          op: "query",
+          table: "players",
+          action: "update",
+          filters: [{ column: "id", value: row.id }],
+          payload: { base_goals: row.base_goals, base_assists: row.base_assists, level_rank: row.level_rank },
+        }, token);
+      }
+    }
+  });
 });
 
 async function post(body: unknown, token?: string) {

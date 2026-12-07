@@ -813,6 +813,17 @@ async function runRpc(fn: string, args: Draft, request: Request): Promise<LocalR
         const matches = await db.prepare("SELECT * FROM matches WHERE season_id = ?").all(current.id);
         await db.prepare("DELETE FROM matches WHERE season_id = ?").run(current.id);
         for (const match of matches) await bump("matches", "DELETE", rowOut("matches", match));
+        const pereba = await db.prepare("SELECT rank FROM levels WHERE lower(name) = 'pereba' ORDER BY rank ASC").get();
+        const rank = Number(pereba?.["rank"]);
+        const perebaRank = Number.isFinite(rank) ? rank : 1;
+        const players = await db.prepare("SELECT id FROM players").all();
+        await db.prepare("UPDATE players SET base_goals = 0, base_assists = 0, level_rank = ?").run(perebaRank);
+        for (const player of players) {
+          const id = player["id"];
+          if (typeof id !== "string") continue;
+          const updated = await db.prepare("SELECT * FROM players WHERE id = ?").get(id);
+          if (updated) await bump("players", "UPDATE", rowOut("players", updated));
+        }
         if (name) {
           await db.prepare("UPDATE seasons SET name = ?, started_at = ? WHERE id = ?").run(name, now, current.id);
           const season = await db.prepare("SELECT * FROM seasons WHERE id = ?").get(current.id);

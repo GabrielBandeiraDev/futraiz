@@ -26,6 +26,9 @@ import { useAdminRun } from "./common";
 type Flow =
   | { kind: "goal"; team: Team; step: "scorer" }
   | { kind: "goal"; team: Team; step: "assist"; scorerId: string }
+  | { kind: "mark"; step: "scorer" }
+  | { kind: "mark"; step: "side"; scorerId: string }
+  | { kind: "mark"; step: "assist"; scorerId: string; team: Team }
   | { kind: "own_goal" }
   | { kind: "yellow" }
   | { kind: "red" };
@@ -112,6 +115,11 @@ function LiveControl({ d, match }: { d: Derived; match: Match }) {
       setFlow({ kind: "goal", team: flow.team, step: "assist", scorerId: playerId });
     } else if (flow.kind === "goal" && flow.step === "assist") {
       void addEvent({ type: "goal", team: flow.team, player_id: flow.scorerId, assist_player_id: playerId });
+    } else if (flow.kind === "mark" && flow.step === "scorer" && playerId) {
+      const side = teamOf.get(playerId);
+      setFlow(side ? { kind: "mark", step: "assist", scorerId: playerId, team: side } : { kind: "mark", step: "side", scorerId: playerId });
+    } else if (flow.kind === "mark" && flow.step === "assist") {
+      void addEvent({ type: "goal", team: flow.team, player_id: flow.scorerId, assist_player_id: playerId });
     } else if (flow.kind === "own_goal" && playerId) {
       const own = teamOf.get(playerId) ?? "A";
       void addEvent({ type: "own_goal", team: own === "A" ? "B" : "A", player_id: playerId, assist_player_id: null });
@@ -120,25 +128,37 @@ function LiveControl({ d, match }: { d: Derived; match: Match }) {
     }
   }
 
+  const byName = (left: Player, right: Player) => left.nickname.localeCompare(right.nickname, "pt-BR");
+
   const pickerPlayers = (): Player[] => {
-    const active = d.players.filter((p) => p.active);
+    const active = d.players.filter((p) => p.active).sort(byName);
     if (!flow) return [];
+    if (flow.kind === "mark") {
+      if (flow.step === "assist") return active.filter((p) => p.id !== flow.scorerId);
+      if (flow.step === "scorer") return active;
+      return [];
+    }
     let base: Player[];
     if (flow.kind === "goal") {
       base = active.filter((p) => teamOf.get(p.id) === flow.team);
       if (flow.step === "assist") base = base.filter((p) => p.id !== flow.scorerId);
     } else base = active.filter((p) => teamOf.has(p.id));
     if (showAll || base.length === 0) {
-      const ids = new Set(base.map((p) => p.id));
       const scorer = flow.kind === "goal" && flow.step === "assist" ? flow.scorerId : null;
-      return [...base, ...active.filter((p) => !ids.has(p.id) && p.id !== scorer && (flow.kind !== "goal" || !teamOf.has(p.id) || teamOf.get(p.id) === flow.team))];
+      return active.filter((p) => p.id !== scorer);
     }
     return base;
   };
 
   const title = !flow
     ? ""
-    : flow.kind === "goal"
+    : flow.kind === "mark"
+      ? flow.step === "scorer"
+        ? "Quem fez o gol?"
+        : flow.step === "side"
+          ? "O gol conta para qual time?"
+          : "Quem foi o garçom? (assistência)"
+      : flow.kind === "goal"
       ? flow.step === "scorer"
         ? `Quem fez o gol? (${flow.team === "A" ? match.team_a_name : match.team_b_name})`
         : "Quem foi o garçom? (assistência)"
@@ -151,6 +171,15 @@ function LiveControl({ d, match }: { d: Derived; match: Match }) {
   return (
     <div className="space-y-3">
       <Scoreboard match={match} events={events} compact />
+
+      <Button
+        variant="gold"
+        size="huge"
+        className="h-auto min-h-20 w-full font-display text-2xl"
+        onClick={() => { setShowAll(true); setFlow({ kind: "mark", step: "scorer" }); }}
+      >
+        MARCAR GOL
+      </Button>
 
       <div className="grid grid-cols-2 gap-3">
         <Button size="huge" className="h-auto min-h-24 w-full min-w-0 flex-col gap-0 whitespace-normal bg-card-yellow px-2 text-primary-foreground font-display hover:brightness-110" onClick={() => setFlow({ kind: "goal", team: "A", step: "scorer" })}>
@@ -212,14 +241,24 @@ function LiveControl({ d, match }: { d: Derived; match: Match }) {
             <DrawerTitle className="font-heading text-lg text-gold">{title}</DrawerTitle>
           </DrawerHeader>
           <div className="overflow-y-auto px-4 pb-6">
-            {flow?.kind === "goal" && flow.step === "assist" && (
+            {(flow?.kind === "goal" || flow?.kind === "mark") && flow.step === "assist" && (
               <div className="mb-3 flex items-center justify-between gap-2">
                 <p className="text-sm text-muted-foreground">⚽ Gol de <b className="text-foreground">{d.playerById.get(flow.scorerId)?.nickname}</b></p>
-                <Button variant="ghost" size="sm" disabled={saving} onClick={() => { setFlow({ kind: "goal", team: flow.team, step: "scorer" }); setShowAll(false); }}>Voltar</Button>
+                <Button variant="ghost" size="sm" disabled={saving} onClick={() => { setFlow(flow.kind === "mark" ? { kind: "mark", step: "scorer" } : { kind: "goal", team: flow.team, step: "scorer" }); setShowAll(flow.kind === "mark"); }}>Voltar</Button>
+              </div>
+            )}
+            {flow?.kind === "mark" && flow.step === "side" && (
+              <div className="mb-3 grid grid-cols-2 gap-2">
+                <Button type="button" size="xl" disabled={saving} className="h-auto min-h-16 bg-card-yellow text-primary-foreground" onClick={() => setFlow({ kind: "mark", step: "assist", scorerId: flow.scorerId, team: "A" })}>
+                  {match.team_a_name}
+                </Button>
+                <Button type="button" variant="grass" size="xl" disabled={saving} className="h-auto min-h-16" onClick={() => setFlow({ kind: "mark", step: "assist", scorerId: flow.scorerId, team: "B" })}>
+                  {match.team_b_name}
+                </Button>
               </div>
             )}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {flow?.kind === "goal" && flow.step === "assist" && (
+              {(flow?.kind === "goal" || flow?.kind === "mark") && flow.step === "assist" && (
                 <Button type="button" variant="outline" disabled={saving} onClick={() => onPick(null)} className="col-span-2 h-auto rounded-lg border-2 border-dashed p-4 font-heading text-muted-foreground sm:col-span-3">
                   {saving ? "Registrando…" : "Sem assistência"}
                 </Button>
@@ -245,7 +284,7 @@ function LiveControl({ d, match }: { d: Derived; match: Match }) {
                 </Button>
               ))}
             </div>
-            {!showAll && (
+            {flow?.kind !== "mark" && !showAll && (
               <Button variant="ghost" disabled={saving} className="mt-3 w-full" onClick={() => setShowAll(true)}>
                 Mostrar todos os jogadores
               </Button>

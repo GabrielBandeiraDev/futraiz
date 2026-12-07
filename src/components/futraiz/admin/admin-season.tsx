@@ -62,20 +62,20 @@ export function AdminSeason({ d }: { d: Derived }) {
 
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button variant="destructive" size="xl" className="h-auto min-h-16 w-full whitespace-normal px-3 py-3 text-center text-base leading-tight"><RotateCcw /> Zerar tudo dessa temporada</Button>
+            <Button variant="destructive" size="xl" className="h-auto min-h-16 w-full whitespace-normal px-3 py-3 text-center text-base leading-tight"><RotateCcw /> Zerar gols</Button>
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Zerar a temporada?</AlertDialogTitle>
+              <AlertDialogTitle>Zerar os gols?</AlertDialogTitle>
               <AlertDialogDescription>
-                Apaga de vez todos os jogos, gols e assistências dessa temporada. Os jogadores e os níveis continuam. Não dá
+                Todo mundo volta para Pereba, com zero gol e zero assistência. Os jogos dessa temporada também somem. Não dá
                 pra desfazer.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Voltar</AlertDialogCancel>
-              <AlertDialogAction onClick={() => run(() => supabase.rpc("close_season", { p_new_name: name, p_reset: true }), "Temporada zerada")}>
-                Zerar
+              <AlertDialogAction onClick={() => run(() => supabase.rpc("close_season", { p_new_name: name, p_reset: true }), "Gols zerados. Todo mundo Pereba.")}>
+                Zerar gols
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
